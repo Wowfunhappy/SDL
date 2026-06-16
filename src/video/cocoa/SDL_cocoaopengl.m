@@ -454,6 +454,13 @@ int Cocoa_GL_SetSwapInterval(_THIS, int interval)
     if (nscontext == nil) {
         status = SDL_SetError("No current OpenGL context");
     } else {
+        /* Drive vsync with the driver's hardware swap interval (a vblank-locked
+           flip) rather than waiting on the CVDisplayLink and flushing on the main
+           thread. The CVDisplayLink approach flips a few milliseconds after the
+           vblank because of main-thread wake-up latency, which tears on some
+           drivers (e.g. the NVIDIA web driver on macOS 10.9). */
+        GLint value = interval;
+        [nscontext setValues:&value forParameter:NSOpenGLCPSwapInterval];
         SDL_LockMutex(nscontext->swapIntervalMutex);
         SDL_AtomicSet(&nscontext->swapIntervalsPassed, 0);
         SDL_AtomicSet(&nscontext->swapIntervalSetting, interval);
@@ -476,25 +483,12 @@ int Cocoa_GL_SwapWindow(_THIS, SDL_Window * window)
 {
     SDLOpenGLContext* nscontext = (__bridge SDLOpenGLContext*)SDL_GL_GetCurrentContext();
     SDL_VideoData *videodata = (__bridge SDL_VideoData *) _this->driverdata;
-    const int setting = SDL_AtomicGet(&nscontext->swapIntervalSetting);
-
-    if (setting == 0) {
-        /* nothing to do if vsync is disabled, don't even lock */
-    } else if (setting < 0) {  /* late swap tearing */
-        SDL_LockMutex(nscontext->swapIntervalMutex);
-        while (SDL_AtomicGet(&nscontext->swapIntervalsPassed) == 0) {
-            SDL_CondWait(nscontext->swapIntervalCond, nscontext->swapIntervalMutex);
-        }
-        SDL_AtomicSet(&nscontext->swapIntervalsPassed, 0);
-        SDL_UnlockMutex(nscontext->swapIntervalMutex);
-    } else {
-        SDL_LockMutex(nscontext->swapIntervalMutex);
-        do {  /* always wait here so we know we just hit a swap interval. */
-            SDL_CondWait(nscontext->swapIntervalCond, nscontext->swapIntervalMutex);
-        } while ((SDL_AtomicGet(&nscontext->swapIntervalsPassed) % setting) != 0);
-        SDL_AtomicSet(&nscontext->swapIntervalsPassed, 0);
-        SDL_UnlockMutex(nscontext->swapIntervalMutex);
-    }
+    /* vsync is enforced by the driver's hardware swap interval, set in
+       Cocoa_GL_SetSwapInterval via NSOpenGLCPSwapInterval. flushBuffer (below)
+       then blocks until the vblank and the flip is vblank-locked in hardware, so
+       there is nothing to wait on here. SDL 2.30's default instead waited on a
+       CVDisplayLink and flushed on the main thread, which flips a few ms after the
+       vblank (wake-up latency) and tears on some drivers (NVIDIA web driver, 10.9). */
 
     /*{ static Uint64 prev = 0; const Uint64 now = SDL_GetTicks64(); const unsigned int diff = (unsigned int) (now - prev); prev = now; printf("GLSWAPBUFFERS TICKS %u\n", diff); }*/
 
