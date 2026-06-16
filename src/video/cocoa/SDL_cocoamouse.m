@@ -422,6 +422,15 @@ static void Cocoa_HandleTitleButtonEvent(_THIS, NSEvent *event)
     }
 }
 
+/* SDL2's public relative-motion API (xrel/yrel) is integer, so it rounds macOS's
+ * sub-pixel mouse delta to whole pixels -- which quantizes the direction of slow
+ * diagonal motion and makes mouse-look wobble between axes. Accumulate the
+ * un-rounded, warp-corrected delta here (the exact value SDL uses below) so an
+ * application can read precise relative motion. The reader is expected to consume
+ * and zero these each frame. */
+float SDL_PreciseRelMouseX = 0.0f;
+float SDL_PreciseRelMouseY = 0.0f;
+
 void Cocoa_HandleMouseEvent(_THIS, NSEvent *event)
 {
     SDL_Mouse *mouse;
@@ -502,6 +511,9 @@ void Cocoa_HandleMouseEvent(_THIS, NSEvent *event)
 
         DLog("Motion was (%g, %g), offset to (%g, %g)", [event deltaX], [event deltaY], deltaX, deltaY);
     }
+
+    SDL_PreciseRelMouseX += deltaX; /* keep the sub-pixel delta, not just (int) */
+    SDL_PreciseRelMouseY += deltaY;
 
     SDL_SendMouseMotion(mouse->focus, mouseID, 1, (int)deltaX, (int)deltaY);
 }
